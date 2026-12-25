@@ -77,6 +77,9 @@ color:var(--gold2);padding:12px 20px;text-align:center;display:none}
 display:grid;grid-template-columns:120px 1fr;gap:17px}
 .admin-row img{width:120px;height:95px;object-fit:cover}
 .account{font-size:13px;color:var(--muted)}
+.edit-box{background:#111;border:1px solid var(--gold);padding:20px;margin:18px 0}
+.edit-box h3{margin-top:0}
+.edit-box[hidden]{display:none}
 @media(max-width:600px){
  header{padding:17px 5%}
  .form-grid{grid-template-columns:1fr}
@@ -235,6 +238,30 @@ display:grid;grid-template-columns:120px 1fr;gap:17px}
   <div class="panel">
     <h3>RECENTLY PUBLISHED</h3>
     <div id="publishedListings">Loading...</div>
+  </div>
+  <div class="panel">
+    <h3>OTHER LISTINGS</h3>
+    <div id="otherListings">Loading...</div>
+  </div>
+  <div class="panel edit-box" id="editListingBox" hidden>
+    <h3>EDIT LISTING</h3>
+    <form id="editListingForm">
+      <input type="hidden" id="editId">
+      <div class="form-grid">
+        <div class="field"><label>Make</label><input id="editMake" required></div>
+        <div class="field"><label>Model</label><input id="editModel" required></div>
+        <div class="field"><label>Year</label><input id="editYear" type="number" min="1886" max="2027" required></div>
+        <div class="field"><label>Price</label><input id="editPrice" type="number" min="0" step="0.01" required></div>
+        <div class="field"><label>Currency</label><select id="editCurrency"><option>EUR</option><option>USD</option><option>GBP</option><option>CHF</option><option>RON</option></select></div>
+        <div class="field"><label>Country</label><input id="editCountry" required></div>
+        <div class="field"><label>Mileage (km)</label><input id="editMileage" type="number" min="0"></div>
+        <div class="field"><label>Category</label><select id="editCategory"><option>Classic</option><option>Modern</option></select></div>
+        <div class="field full"><label>Description</label><textarea id="editDescription"></textarea></div>
+        <div class="field"><label>Listing status</label><select id="editStatus"><option value="pending">Pending</option><option value="published">Published</option><option value="rejected">Rejected</option><option value="sold">Sold</option></select></div>
+      </div>
+      <div class="notice">The existing photographs will be kept. To change photos, contact the site administrator for now.</div>
+      <div class="actions"><button class="primary" type="submit" id="saveEditButton">SAVE CHANGES</button><button class="btn" type="button" onclick="closeEditListing()">CANCEL</button></div>
+    </form>
   </div>
 </section>
 
@@ -465,26 +492,32 @@ async function loadAdmin() {
 
   const pending=document.getElementById('pendingListings');
   const published=document.getElementById('publishedListings');
+  const other=document.getElementById('otherListings');
   pending.textContent='Loading...';
   published.textContent='Loading...';
+  other.textContent='Loading...';
 
   const {data,error}=await db.from('car_listings')
     .select('*').order('created_at',{ascending:false});
 
   if(error) {
     pending.textContent='Unable to load listings: '+error.message;
+    published.textContent='Unable to load listings.';
+    other.textContent='Unable to load listings.';
     return;
   }
 
   const all=data||[];
   const pendingCars=all.filter(c=>c.status==='pending');
   const publishedCars=all.filter(c=>c.status==='published');
+  const otherCars=all.filter(c=>!['pending','published'].includes(c.status));
 
   pending.innerHTML=pendingCars.length?pendingCars.map(adminCard).join(''):
     '<div class="empty">No pending listings.</div>';
-
   published.innerHTML=publishedCars.length?publishedCars.map(adminCard).join(''):
     '<div class="empty">No published listings yet.</div>';
+  other.innerHTML=otherCars.length?otherCars.map(adminCard).join(''):
+    '<div class="empty">No rejected or sold listings.</div>';
 }
 
 function adminCard(car) {
@@ -495,10 +528,9 @@ function adminCard(car) {
     <img src="${safe(image)}" alt="">
     <div>
       <h3>${safe(car.make)} ${safe(car.model)} (${safe(car.year)})</h3>
-      <div class="meta">${safe(car.country)} · ${safe(car.price)} ${safe(car.currency)}
-      · ${safe(car.category)}</div>
+      <div class="meta">${safe(car.country)} · ${safe(car.price)} ${safe(car.currency)} · ${safe(car.category)}</div>
       <div class="meta">${safe(car.description||'No description provided.')}</div>
-      <div class="status">STATUS: ${safe(car.status.toUpperCase())}</div>
+      <div class="status">STATUS: ${safe(String(car.status||'').toUpperCase())}</div>
       <div class="actions">
         ${car.status==='pending'?`
           <button class="success" onclick="changeStatus('${car.id}','published')">APPROVE</button>
@@ -507,9 +539,75 @@ function adminCard(car) {
         ${car.status==='published'?`
           <button class="danger" onclick="changeStatus('${car.id}','sold')">MARK AS SOLD</button>
         `:''}
+        <button class="btn" onclick="editListing('${car.id}')">EDIT</button>
+        <button class="danger" onclick="deleteListing('${car.id}','${safe(car.make)} ${safe(car.model)}')">DELETE</button>
       </div>
     </div>
   </div>`;
+}
+
+async function editListing(id) {
+  if(!isAdmin) return message('Administrator access required.');
+  const {data,error}=await db.from('car_listings').select('*').eq('id',id).single();
+  if(error || !data) return message('Unable to open listing: '+(error?.message||'Listing not found.'));
+  document.getElementById('editId').value=data.id;
+  document.getElementById('editMake').value=data.make||'';
+  document.getElementById('editModel').value=data.model||'';
+  document.getElementById('editYear').value=data.year||'';
+  document.getElementById('editPrice').value=data.price??'';
+  document.getElementById('editCurrency').value=data.currency||'EUR';
+  document.getElementById('editCountry').value=data.country||'';
+  document.getElementById('editMileage').value=data.mileage??'';
+  document.getElementById('editCategory').value=data.category||'Classic';
+  document.getElementById('editDescription').value=data.description||'';
+  document.getElementById('editStatus').value=data.status||'pending';
+  const box=document.getElementById('editListingBox');
+  box.hidden=false;
+  box.scrollIntoView({behavior:'smooth',block:'start'});
+}
+
+function closeEditListing() {
+  document.getElementById('editListingBox').hidden=true;
+  document.getElementById('editListingForm').reset();
+}
+
+async function saveListingEdit(event) {
+  event.preventDefault();
+  if(!isAdmin || !currentUser) return message('Administrator access required.');
+  const button=document.getElementById('saveEditButton');
+  button.disabled=true;
+  button.textContent='SAVING...';
+  const id=document.getElementById('editId').value;
+  const updates={
+    make:document.getElementById('editMake').value.trim(),
+    model:document.getElementById('editModel').value.trim(),
+    year:Number(document.getElementById('editYear').value),
+    price:Number(document.getElementById('editPrice').value),
+    currency:document.getElementById('editCurrency').value,
+    country:document.getElementById('editCountry').value.trim(),
+    mileage:document.getElementById('editMileage').value?Number(document.getElementById('editMileage').value):null,
+    category:document.getElementById('editCategory').value,
+    description:document.getElementById('editDescription').value.trim(),
+    status:document.getElementById('editStatus').value
+  };
+  const {error}=await db.from('car_listings').update(updates).eq('id',id);
+  button.disabled=false;
+  button.textContent='SAVE CHANGES';
+  if(error) return message('Save failed: '+error.message);
+  closeEditListing();
+  message('Listing updated successfully.');
+  await loadAdmin();
+  await loadCars();
+}
+
+async function deleteListing(id,label) {
+  if(!isAdmin || !currentUser) return message('Administrator access required.');
+  if(!confirm('Permanently delete '+label+'? This cannot be undone.')) return;
+  const {error}=await db.from('car_listings').delete().eq('id',id);
+  if(error) return message('Delete failed: '+error.message);
+  message('Listing deleted.');
+  await loadAdmin();
+  await loadCars();
 }
 
 async function changeStatus(id,status) {
@@ -528,6 +626,7 @@ async function changeStatus(id,status) {
 }
 
 document.getElementById('carForm').addEventListener('submit',submitCar);
+document.getElementById('editListingForm').addEventListener('submit',saveListingEdit);
 
 db.auth.onAuthStateChange(async (event,session)=>{
   if(event==='SIGNED_IN' || event==='SIGNED_OUT' || event==='INITIAL_SESSION') {
